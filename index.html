@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>청냠리 - 주문/QR 생성</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; margin: 24px; }
+    h1 { margin-top: 0; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    label { display: inline-block; width: 120px; }
+    button { padding: 8px 14px; border-radius: 8px; border: 1px solid #999; background: #fafafa; cursor: pointer; }
+    button:active { transform: translateY(1px); }
+    #qrcode img { image-rendering: pixelated; }
+    ul { padding-left: 18px; }
+    .muted { color: #666; font-size: 0.95rem; }
+    input[type="text"] { padding: 8px; border: 1px solid #ccc; border-radius: 6px; min-width: 220px; }
+    input[type="number"] { width: 80px; padding: 6px; border: 1px solid #ccc; border-radius: 6px; }
+    .pill { display:inline-block; padding:4px 8px; border-radius:999px; background:#f1f1f1; margin-right:6px; margin-bottom:6px; }
+  </style>
+  <!-- Minimal QR library (kjua) via jsDelivr CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/kjua@0.9.0/dist/kjua.min.js"></script>
+</head>
+<body>
+  <h1>청냠리 주문/QR 데모</h1>
+  <div class="card">
+    <div class="row">
+      <label for="userId">사용자 ID</label>
+      <input id="userId" type="text" placeholder="예: u1234" />
+      <button id="genUser">랜덤생성</button>
+    </div>
+    <p class="muted">* 카카오 로그인/연동 시 서버에서 user_id가 배정된 것과 동일하다고 가정합니다.</p>
+  </div>
+
+  <div class="card">
+    <h3>장바구니</h3>
+    <div class="row">
+      <input id="itemName" type="text" placeholder="상품명 (예: 사과)" />
+      <input id="itemQty" type="number" min="1" value="1" />
+      <button id="addItem">추가</button>
+    </div>
+    <ul id="cartList"></ul>
+  </div>
+
+  <div class="card">
+    <h3>주문 생성 & QR 만들기</h3>
+    <div class="row">
+      <button id="makeQR">서버에 주문 저장하고 QR 생성</button>
+      <span id="status" class="muted"></span>
+    </div>
+    <div id="qrWrap" style="margin-top: 16px;"></div>
+    <p class="muted">* QR에는 "주문 확인 링크(/order-check?user_id=...)"가 들어갑니다.</p>
+  </div>
+
+  <script>
+    const $ = (sel) => document.querySelector(sel);
+    const cart = [];
+
+    function renderCart() {
+      const ul = $("#cartList");
+      ul.innerHTML = "";
+      cart.forEach((it, idx) => {
+        const li = document.createElement("li");
+        li.textContent = `${it.name} x ${it.qty}`;
+        ul.appendChild(li);
+      });
+    }
+
+    $("#genUser").addEventListener("click", () => {
+      const id = "u" + Math.random().toString(36).slice(2, 8);
+      $("#userId").value = id;
+    });
+
+    $("#addItem").addEventListener("click", () => {
+      const n = $("#itemName").value.trim();
+      const q = parseInt($("#itemQty").value || "1", 10);
+      if (!n) { alert("상품명을 입력하세요"); return; }
+      if (q <= 0) { alert("수량은 1 이상"); return; }
+      cart.push({ name: n, qty: q });
+      $("#itemName").value = "";
+      $("#itemQty").value = "1";
+      renderCart();
+    });
+
+    async function sendOrderToServer(orderData) {
+      const res = await fetch("/api/create-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(orderData),
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        throw new Error("create-order failed: " + t);
+      }
+      return await res.json();
+    }
+
+    $("#makeQR").addEventListener("click", async () => {
+      const userId = $("#userId").value.trim();
+      if (!userId) { alert("사용자 ID를 먼저 입력/생성하세요."); return; }
+      if (cart.length === 0) { alert("장바구니에 상품을 추가하세요."); return; }
+
+      const payload = {
+        userId,
+        items: cart.slice(),
+        orderTimestamp: new Date().toISOString(),
+      };
+
+      $("#status").textContent = "서버에 주문 저장 중...";
+      try {
+        const result = await sendOrderToServer(payload);
+        if (!result.success) throw new Error("server rejected");
+
+        // QR에는 "주문 확인 링크"를 넣는다.
+        const viewUrl = `${location.origin}/order-check?user_id=${encodeURIComponent(userId)}`;
+
+        const node = kjua({
+          text: viewUrl,
+          render: "image",
+          crisp: true,
+          size: 256,
+          quiet: 2,
+          ecLevel: "M",
+        });
+        const wrap = $("#qrWrap");
+        wrap.innerHTML = "";
+        wrap.appendChild(node);
+        $("#status").textContent = "완료! 아래 QR을 확인 페이지에서 스캔하면 됩니다.";
+      } catch (e) {
+        console.error(e);
+        $("#status").textContent = "실패: " + e.message;
+        alert("QR 생성 중 오류가 발생했습니다.");
+      }
+    });
+  </script>
+</body>
+</html>
